@@ -37,9 +37,34 @@ let
   # contents, and `attrNames` already returns a sorted duplicate-free list. Deriving the union by
   # deduplicating a concatenation instead is quadratic in the attribute count, which on a wide
   # option tree is the difference the walk is most likely to be felt at.
+  #
+  # A length divergence stands alone when one list is the other with elements inserted: nothing both
+  # sides have was changed. Otherwise the indices both sides have are walked after it, so authorizing
+  # the length does not cover a changed element. An index only one side has is never a coordinate.
+  #
+  # Two derivations that contain themselves (`all`, or their own output) are one leaf under Nix's own
+  # equality, which reads the output path: descending into one never ends. Without those attributes a
+  # derivation is finite data and is walked like any other set. The test is written inline because as a
+  # helper it would cost a call per attribute set.
   diffAt =
     path: a: b:
-    if builtins.isAttrs a && builtins.isAttrs b then
+    if
+      (a ? drvAttrs && b ? drvAttrs)
+      && (a.type or null == "derivation" && b.type or null == "derivation")
+      && (a ? all || a ? ${a.outputName or "out"})
+      && (b ? all || b ? ${b.outputName or "out"})
+    then
+      if a == b then
+        [ ]
+      else
+        [
+          {
+            inherit path;
+            aValue = a;
+            bValue = b;
+          }
+        ]
+    else if builtins.isAttrs a && builtins.isAttrs b then
       builtins.concatMap (
         k:
         if (a ? ${k}) && (b ? ${k}) then
@@ -55,6 +80,17 @@ let
       ) (builtins.attrNames (a // b))
     else if builtins.isList a && builtins.isList b then
       if builtins.length a != builtins.length b then
+        let
+          shorter = if builtins.length a < builtins.length b then a else b;
+          longer = if builtins.length a < builtins.length b then b else a;
+          shared = builtins.length shorter;
+          same = x: y: x == y && diffAt [ ] x y == [ ];
+          # Greedy, so one pass over the longer list decides whether the shorter is a subsequence.
+          matched = builtins.foldl' (
+            i: y: if i < shared && same (builtins.elemAt shorter i) y then i + 1 else i
+          ) 0 longer;
+          upToShared = l: builtins.genList (builtins.elemAt l) shared;
+        in
         [
           {
             path = path ++ [ "length" ];
@@ -62,6 +98,7 @@ let
             bValue = builtins.length b;
           }
         ]
+        ++ (if matched == shared then [ ] else diffAt path (upToShared a) (upToShared b))
       else
         builtins.concatMap (i: diffAt (path ++ [ i ]) (builtins.elemAt a i) (builtins.elemAt b i)) (
           builtins.genList (i: i) (builtins.length a)

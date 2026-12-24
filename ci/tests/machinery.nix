@@ -65,8 +65,8 @@ in
       };
     };
 
-    # Lists of different length diverge at their length, not element-wise: comparing element 3 of a
-    # two-element list is a coordinate that does not exist.
+    # Lists of different length diverge first at their length. Element 3 of a two-element list is a
+    # coordinate that does not exist, so an inserted element adds no divergence of its own.
     test-lists-of-different-length-diverge-at-length = {
       expr =
         (diff.locate {
@@ -81,6 +81,169 @@ in
           ];
         }).path;
       expected = [ "length" ];
+    };
+
+    # A changed element is reported beside the length, at its own coordinate, in both directions.
+    test-a-changed-element-is-reported-beside-the-length = {
+      expr =
+        (diff.diff {
+          a = [
+            1
+            { k = "s"; }
+            3
+          ];
+          b = [
+            1
+            { k = "t"; }
+          ];
+        }).divergences;
+      expected = [
+        {
+          path = [ "length" ];
+          aValue = 3;
+          bValue = 2;
+        }
+        {
+          path = [
+            1
+            "k"
+          ];
+          aValue = "s";
+          bValue = "t";
+        }
+      ];
+    };
+
+    # An insertion moves the elements after it and changes none of them, wherever it happens.
+    test-control-an-inserted-element-is-the-length-alone = {
+      expr =
+        map
+          (
+            b:
+            map (d: d.path)
+              (diff.diff {
+                a = [
+                  1
+                  2
+                ];
+                inherit b;
+              }).divergences
+          )
+          [
+            [
+              9
+              1
+              2
+            ]
+            [
+              1
+              9
+              2
+            ]
+            [
+              1
+              2
+              9
+            ]
+          ];
+      expected = [
+        [ [ "length" ] ]
+        [ [ "length" ] ]
+        [ [ "length" ] ]
+      ];
+    };
+
+    # The same elements in another order are not an insertion.
+    test-a-reordered-list-of-another-length-reports-its-elements = {
+      expr =
+        map (d: d.path)
+          (diff.diff {
+            a = [
+              1
+              2
+            ];
+            b = [
+              2
+              1
+              9
+            ];
+          }).divergences;
+      expected = [
+        [ "length" ]
+        [ 0 ]
+        [ 1 ]
+      ];
+    };
+
+    # A derivation contains itself, so these two readings end only because the walk does not enter one.
+    test-a-derivation-is-compared-whole = {
+      expr =
+        let
+          package =
+            name:
+            builtins.derivation {
+              inherit name;
+              system = "x";
+              builder = "/b";
+            };
+          pathsOf = a: b: map (d: d.path) (diff.diff { inherit a b; }).divergences;
+        in
+        {
+          appended =
+            pathsOf
+              [ (package "a") ]
+              [
+                (package "a")
+                (package "b")
+              ];
+          changed =
+            pathsOf
+              [ (package "a") ]
+              [
+                (package "b")
+                (package "b")
+              ];
+        };
+      expected = {
+        appended = [ [ "length" ] ];
+        changed = [
+          [ "length" ]
+          [ 0 ]
+        ];
+      };
+    };
+
+    # Without the attributes through which it contains itself, a derivation is finite and is walked.
+    test-a-finite-derivation-is-walked = {
+      expr =
+        let
+          p =
+            removeAttrs
+              (builtins.derivation {
+                name = "a";
+                system = "x";
+                builder = "/b";
+              })
+              [
+                "all"
+                "out"
+              ];
+        in
+        (diff.diff {
+          a = p // {
+            meta = 1;
+          };
+          b = p // {
+            meta = 2;
+          };
+        }).divergences;
+      expected = [
+        {
+          path = [ "meta" ];
+          aValue = 1;
+          bValue = 2;
+        }
+      ];
     };
 
     # ★★ A REFUSAL ON EITHER SIDE IS A DIVERGENCE, AND THE ANTI-VACUITY KEY SAYS WHY. Two arms that

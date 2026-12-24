@@ -23,6 +23,23 @@ let
       nixpkgsLib.evalModules (request // { modules = request.modules ++ [ { config.thing = [ 9 ]; } ]; });
   };
 
+  # The same extra element, and the elements the reference also has are changed.
+  driftedInside = gd.mkArm {
+    name = "drifted-inside";
+    vocab = arms.vocabOf nixpkgsLib;
+    eval =
+      request:
+      let
+        r = drifted.eval request;
+      in
+      r
+      // {
+        config = r.config // {
+          thing = map (x: x + 100) r.config.thing;
+        };
+      };
+  };
+
   fixtures.valueMeta = arms.entry "valueMeta" { };
 
   entry = gd.register.mkEntry {
@@ -123,6 +140,80 @@ in
         1
         1
       ];
+    };
+
+    # An authorized length says nothing about the elements both sides have: the entry is satisfied, and
+    # each changed element is still unregistered.
+    test-a-registered-length-does-not-cover-changed-elements =
+      let
+        c = cellOf (runWith driftedInside [ entry ]);
+      in
+      {
+        expr = {
+          inherit (c) green missing;
+          registered = map (d: d.path) c.registered;
+          unregistered = map (d: d.path) c.unregistered;
+        };
+        expected = {
+          green = false;
+          missing = [ ];
+          registered = [ [ "length" ] ];
+          unregistered = [
+            [ 0 ]
+            [ 1 ]
+          ];
+        };
+      };
+
+    # The first divergence of that red is the authorized one, so the explanation also names the first
+    # that no entry covers.
+    test-the-explanation-names-the-unregistered-divergence = {
+      expr =
+        builtins.match ".* first divergence at length: .* first unregistered divergence at 0" (
+          gd.oracles.explain (cellOf (runWith driftedInside [ entry ]))
+        ) != null;
+      expected = true;
+    };
+
+    # It names the path alone: a value no entry covers may hold a function, which has no JSON.
+    test-the-explanation-survives-an-unregistered-function = {
+      expr =
+        let
+          d = gd.diff.diff {
+            a = {
+              a = 1;
+              f = x: x;
+            };
+            b = {
+              a = 2;
+              f = x: x;
+            };
+          };
+          applied = gd.register.apply {
+            inherit (d) divergences;
+            register = [
+              (gd.register.mkEntry {
+                path = [ "a" ];
+                values = {
+                  reference = 1;
+                  candidate = 2;
+                };
+                ruling = "test ruling — the scalar beside the function is authorized";
+              })
+            ];
+          };
+          claim =
+            registered
+            // applied
+            // {
+              green = false;
+              firstDivergence = builtins.head d.divergences;
+            };
+        in
+        builtins.match ".* first divergence at a: .* first unregistered divergence at f" (
+          gd.oracles.explain claim
+        ) != null;
+      expected = true;
     };
 
     # ── THE IDENTITY ARM IS NOT REGISTERED AGAINST ────────────────────────────────────────────

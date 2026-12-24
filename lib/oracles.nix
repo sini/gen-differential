@@ -166,6 +166,12 @@ let
         " | first divergence at ${diff.showPath c.firstDivergence.path}: reference=${builtins.toJSON c.firstDivergence.aValue} candidate=${builtins.toJSON c.firstDivergence.bValue}"
     )
     + (
+      if c.registered == [ ] || c.unregistered == [ ] then
+        ""
+      else
+        " | first unregistered divergence at ${diff.showPath (builtins.head c.unregistered).path}"
+    )
+    + (
       if c.missing == [ ] then
         ""
       else

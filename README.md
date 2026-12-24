@@ -207,6 +207,12 @@ into its otherwise domain-free half.
 **The first-divergence coordinate is relative to the observable**, not to the evaluation result: the
 walk starts where the observable ended.
 
+**Two derivations are compared as Nix compares them**, by output path, and the walk does not enter
+them: a difference that leaves the output path alone is not reported, whether in `meta`, in `drvPath`
+or in a fixed-output fetch's `url`. A derivation stripped of `all` and of its own output attribute is
+walked like any other set. **Any other value that contains itself cannot be compared**: the walk
+aborts, also where it stands in two lists of unequal length.
+
 ## The divergence register
 
 A deliberate, ruled change to the shared grammar is expressible as a **named divergence**, not a red.
@@ -230,6 +236,12 @@ used to; requiring the field is what keeps the two apart.
 A **coordinate-only** entry registers any divergence at one path. It keeps both teeth, but does not
 pin what the two sides produce — so it must state *why*, at the entry. A weakening nobody has to
 justify is one everybody takes.
+
+A list whose length changed diverges at `length`. When the longer list is the shorter one with
+elements inserted, that is the only divergence, and an entry at `length` covers it. When an element
+both sides have was changed or reordered, every differing index both sides have is a divergence of
+its own, so an entry at `length` alone leaves the cell red. The contents and the position of inserted
+elements are not compared under a `length` entry: to assert them, observe them.
 
 **The register applies to the candidate arm only.** An entry authorizes a difference between the
 reference and the design under test; the identity arm must agree with the reference outright.
