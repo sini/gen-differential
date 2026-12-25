@@ -14,9 +14,70 @@
 }:
 let
   gd = genDifferential;
+  fr = import ./tests/_function-readings.nix { inherit genDifferential; };
 in
 {
   config = {
+    # ── A READING THAT HOLDS A FUNCTION ───────────────────────────────────────────────────────
+    # Each names the oracle, the side, the cell or observable, and the place as a JSON path, so a
+    # dotted key and an index stay apart (`tests/function-readings.nix` holds the verdicts).
+    flake.testsError.function-readings = {
+      test-consumption-names-the-baseline-cell = {
+        expr =
+          (fr.consumption (_: {
+            g.h = x: x;
+          })).total;
+        expectedError.msg = ''gen-differential: inputConsumption: baseline, cell `g' — the reading holds a function at \["h"\]; .*observe data instead'';
+      };
+      test-consumption-names-the-perturbed-input = {
+        expr = (fr.consumption (i: if i.dead == 0 then { } else { b = x: x; })).total;
+        expectedError.msg = ''gen-differential: inputConsumption: input `dead' perturbed, cell `b' — the reading holds a function at \[\];'';
+      };
+      test-teeth-name-the-base-side = {
+        expr =
+          (fr.teeth {
+            "0.x" = [
+              0
+              (x: x)
+            ];
+          } 1).moved;
+        expectedError.msg = ''gen-differential: mutationTeeth: arm `literal', observable `v', base — the reading holds a function at \["0\.x",1\];'';
+      };
+      test-teeth-name-a-reading-without-an-end = {
+        expr =
+          let
+            loop.b.up = loop;
+          in
+          (fr.teeth loop 1).moved;
+        expectedError.msg = ''gen-differential: mutationTeeth: arm `literal', observable `v', base — the reading is nested deeper than 1000 levels or contains itself, below \["b","up","b","up"\]; observe the part of the data that matters instead'';
+      };
+      test-teeth-name-a-reading-with-too-many-positions = {
+        expr =
+          let
+            wide = builtins.genList (_: 0) 2000;
+          in
+          (fr.teeth { all = builtins.genList (_: wide) 600; } 1).moved;
+        expectedError.msg = ''gen-differential: mutationTeeth: arm `literal', observable `v', base — the reading holds more than 1000000 positions, counting a shared part at each of its places, below \["all",0\]; observe the part of the data that matters instead'';
+      };
+      # The nearest to the root is named, whatever its key.
+      test-teeth-name-the-nearest-function = {
+        expr =
+          (fr.teeth {
+            a.b.c = x: x;
+            z = [
+              0
+              (x: x)
+              (x: x)
+            ];
+          } 1).moved;
+        expectedError.msg = "the reading holds a function at \\[\"z\",1\\];";
+      };
+      test-teeth-name-the-mutated-side = {
+        expr = (fr.teeth 1 (x: x)).moved;
+        expectedError.msg = ''gen-differential: mutationTeeth: arm `literal', observable `v', mutated — the reading holds a function at \[\];'';
+      };
+    };
+
     # ── THE CONTRACT'S REFUSALS ───────────────────────────────────────────────────────────────
     # Each cell drives one required-and-total field to its degenerate value and asserts the library
     # says so BY NAME. A field that is "required" because a missing attribute happens to abort has

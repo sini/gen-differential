@@ -10,6 +10,85 @@
 let
   refuse = what: why: throw "gen-differential: ${what} — ${why}";
 
+  # A reading that is evidence of change. Two functions built by the same source are never equal, so a
+  # function in a reading would count as movement whatever was perturbed; a reading that holds one is
+  # refused, naming its place. A refused reading is a comparable answer and passes. The judgement stands
+  # outside `diff.probe`: inside its `tryEval` this refusal would itself become a reading.
+  #
+  # Nix cannot tell that a value contains itself, or that two places hold one object, and following
+  # either overflows the stack or the memory past `tryEval`. So the reading is judged level by level:
+  # the levels bound its depth, and the next level is counted before it is built. A place is looked up
+  # only for a refusal, so an accepted reading carries no paths.
+  maxDepth = 1000;
+  maxPositions = 1000000;
+
+  # `==` reads two derivations by their output path alone, so no other attribute of one is evidence,
+  # and one that contains itself has no end.
+  isPackage = v: v.type or null == "derivation" && v ? outPath;
+  childrenOf = v: if isPackage v then [ v.outPath ] else builtins.attrValues v;
+  keysOf =
+    v:
+    if builtins.isAttrs v then
+      if isPackage v then [ "outPath" ] else builtins.attrNames v
+    else if builtins.isList v then
+      builtins.genList (i: i) (builtins.length v)
+    else
+      [ ];
+  isContainer = v: builtins.isAttrs v || builtins.isList v;
+
+  # The path of the first value satisfying `pred` exactly `depth` levels down, in key and index order.
+  placeAt =
+    pred: depth: v:
+    if depth == 0 then
+      if pred v then [ ] else null
+    else
+      builtins.foldl' (
+        found: k:
+        if found != null then
+          found
+        else
+          let
+            below = placeAt pred (depth - 1) (if builtins.isList v then builtins.elemAt v k else v.${k});
+          in
+          if below == null then null else [ k ] ++ below
+      ) null (keysOf v);
+
+  comparable =
+    place: value:
+    let
+      reading = diff.probe value;
+      root = reading.forced;
+      endless =
+        what: depth:
+        let
+          found = placeAt isContainer depth root;
+          shown = if depth < 4 then depth else 4;
+        in
+        refuse place "the reading ${what}, below ${builtins.toJSON (builtins.genList (builtins.elemAt found) shown)}; observe the part of the data that matters instead";
+      judge =
+        depth: seen: level:
+        let
+          lists = builtins.filter builtins.isList level;
+          sets = map childrenOf (builtins.filter builtins.isAttrs level);
+          # Past the limit no further children are listed.
+          count = builtins.foldl' (n: l: if n > maxPositions then n else n + builtins.length l);
+          total = count (count seen lists) sets;
+        in
+        if builtins.any builtins.isFunction level then
+          refuse place "the reading holds a function at ${
+            builtins.toJSON (placeAt builtins.isFunction depth root)
+          }; functions have no equality, so nothing shows whether it changed: observe data instead, for example the function's result at chosen arguments"
+        else if lists == [ ] && sets == [ ] then
+          true
+        else if depth == maxDepth then
+          endless "is nested deeper than ${toString maxDepth} levels or contains itself" depth
+        else if total > maxPositions then
+          endless "holds more than ${toString maxPositions} positions, counting a shared part at each of its places" depth
+        else
+          judge (depth + 1) total (builtins.concatLists (lists ++ sets));
+    in
+    if reading ? forced then builtins.seq (judge 0 1 [ root ]) reading else reading;
+
   # ── THE COVERAGE FLOOR ───────────────────────────────────────────────────────────────────────
   #
   # ★ THREE OF FOUR. The instrument this library replaces held its coverage as four gate keys. The
@@ -64,13 +143,16 @@ let
         observable = fixture.observables.${observableName};
         base = observable (compare.run arm fixture);
         mutated = observable (compare.run arm (perturb fixture));
+        place = side: "mutationTeeth: arm `${arm.name}', observable `${observableName}', ${side}";
+        baseReading = comparable (place "base") base;
+        mutatedReading = comparable (place "mutated") mutated;
       in
       {
         inherit observableName;
         arm = arm.name;
-        moved = !(diff.probeEq base mutated);
-        baseReading = diff.probe base;
-        mutatedReading = diff.probe mutated;
+        # Both are judged before they are compared, so a difference found first hides no function.
+        moved = builtins.seq baseReading (builtins.seq mutatedReading (baseReading != mutatedReading));
+        inherit baseReading mutatedReading;
       };
 
   # ── EVERY DECLARED INPUT HAS A CONSUMING CELL ────────────────────────────────────────────────
@@ -95,13 +177,22 @@ let
       refuse "inputConsumption.inputs" "there is nothing to demonstrate consumption of"
     else
       let
-        readings = c: builtins.mapAttrs (_: diff.probe) c;
-        baseline = readings (cells inputs);
+        # Every cell of a run is judged before any is compared: a cell only one run returns, or one
+        # after a cell that already moved, is evidence too.
+        readings =
+          side: c:
+          let
+            read = builtins.mapAttrs (cell: comparable "inputConsumption: ${side}, cell `${cell}'") c;
+          in
+          builtins.seq (builtins.all (r: builtins.seq r true) (builtins.attrValues read)) read;
+        baseline = readings "baseline" (cells inputs);
         check =
           name:
           let
-            alt = readings (cells (inputs // { ${name} = perturb name inputs.${name}; }));
-            names = builtins.attrNames (baseline // alt);
+            alt = readings "input `${name}' perturbed" (
+              cells (inputs // { ${name} = perturb name inputs.${name}; })
+            );
+            names = builtins.seq baseline (builtins.attrNames (baseline // alt));
             movedCells = builtins.filter (
               k: !((baseline ? ${k}) && (alt ? ${k}) && baseline.${k} == alt.${k})
             ) names;

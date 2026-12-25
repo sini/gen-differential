@@ -269,6 +269,19 @@ no-regression signal for the harness and said nothing whatever about the corpus.
 Consumption is demonstrated **by perturbation**, never by a syntactic reachability reading: an input
 is consumed when moving it moves a cell. "Is it mentioned" passes for a mention nothing forces.
 
+**A reading that holds a function is refused**, catchably, by `mutationTeeth` and `inputConsumption`:
+two functions built by the same source are never equal, so the reading would count as moved whatever
+was perturbed. The refusal names the oracle, the side, the cell or observable and the place of the
+function; of several, the one nearest the root, and among those the first in key and index order. The remedy is in the observable: return data, for example the function's result at chosen
+arguments. A callable set (`__functor`) holds a function. A derivation does not count as one: it is
+read by its output path, so the functions a package carries (`override`) are never compared.
+
+A reading that contains itself, is nested deeper than 1000 levels or holds more than 1000000
+positions is refused by name too: a function could stand at any of them. A part used in several places
+counts at each, because Nix does not show that they are one object. Such a reading gets no answer, although plain equality can sometimes
+give the right one. The remedy is the same: return from the observable the part of the data that
+matters. A package is not affected, since it is read by its output path.
+
 ## The suite
 
 Synthetic and pure. `synthetic` (a width-and-depth knob over the merge fold), `artifact` (a
